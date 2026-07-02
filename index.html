@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HTML Content Extractor</title>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: #f4f4f9;
+            color: #333;
+            max-width: 600px;
+            margin: 40px auto;
+            padding: 20px;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        h1 {
+            font-size: 1.5rem;
+            margin-top: 0;
+            color: #2c3e50;
+        }
+        .upload-area {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            margin-bottom: 8px;
+        }
+        .upload-row {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .upload-row label {
+            font-weight: 600;
+            font-size: 0.9rem;
+            color: #2c3e50;
+        }
+        .upload-row span.hint {
+            font-size: 0.8rem;
+            color: #888;
+        }
+        .file-input-wrapper {
+            position: relative;
+        }
+        .file-input-wrapper input[type="file"] {
+            display: none;
+        }
+        .file-input-btn {
+            display: inline-block;
+            padding: 9px 16px;
+            background: #eef2f5;
+            border: 2px dashed #aac4d8;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            color: #2c3e50;
+            width: 100%;
+            box-sizing: border-box;
+            text-align: center;
+            transition: background 0.2s;
+        }
+        .file-input-btn:hover {
+            background: #dceaf3;
+        }
+        .file-input-btn.selected {
+            border-color: #27ae60;
+            background: #eafaf1;
+            color: #1a6b3a;
+        }
+        button#runBtn {
+            background-color: #3498db;
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            font-size: 1rem;
+            border-radius: 4px;
+            cursor: pointer;
+            width: 100%;
+            font-weight: bold;
+            margin-top: 20px;
+        }
+        button#runBtn:hover { background-color: #2980b9; }
+        button#runBtn:disabled { background-color: #a0c4e0; cursor: not-allowed; }
+        #status {
+            margin-top: 20px;
+            padding: 10px;
+            border-radius: 4px;
+            display: none;
+        }
+        .success { background-color: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .error   { background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Data Extractor</h1>
+
+    <div class="upload-area">
+        <div class="upload-row">
+            <label>1. Model Checker HTML Report</label>
+            <span class="hint">.html file exported from Autodesk Model Checker</span>
+            <div class="file-input-wrapper">
+                <label class="file-input-btn" id="htmlLabel" for="htmlInput">
+                    Click to select HTML file&hellip;
+                </label>
+                <input type="file" id="htmlInput" accept=".html,.htm">
+            </div>
+        </div>
+
+        <div class="upload-row">
+            <label>2. Revit Model Maintenance Check (.xlsx)</label>
+            <span class="hint">.xlsx file containing a sheet named "Checks"</span>
+            <div class="file-input-wrapper">
+                <label class="file-input-btn" id="xlsxLabel" for="xlsxInput">
+                    Click to select Excel file&hellip;
+                </label>
+                <input type="file" id="xlsxInput" accept=".xlsx,.xls">
+            </div>
+        </div>
+    </div>
+
+    <button id="runBtn" onclick="processFiles()" disabled>Run Extraction</button>
+    <div id="status"></div>
+</div>
+
+<script>
+    const htmlInput  = document.getElementById('htmlInput');
+    const xlsxInput  = document.getElementById('xlsxInput');
+    const htmlLabel  = document.getElementById('htmlLabel');
+    const xlsxLabel  = document.getElementById('xlsxLabel');
+    const runBtn     = document.getElementById('runBtn');
+
+    function onFileSelected(input, label, defaultText) {
+        input.addEventListener('change', () => {
+            if (input.files.length > 0) {
+                label.textContent = '✓ ' + input.files[0].name;
+                label.classList.add('selected');
+            } else {
+                label.textContent = defaultText;
+                label.classList.remove('selected');
+            }
+            runBtn.disabled = !(htmlInput.files.length > 0 && xlsxInput.files.length > 0);
+        });
+    }
+
+    onFileSelected(htmlInput, htmlLabel, 'Click to select HTML file…');
+    onFileSelected(xlsxInput, xlsxLabel, 'Click to select Excel file…');
+
+    function showStatus(message, isError = false) {
+        const statusEl = document.getElementById('status');
+        statusEl.style.display = 'block';
+        statusEl.innerHTML = message;
+        statusEl.className = isError ? 'error' : 'success';
+    }
+
+    function readFileAsText(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload  = e => resolve(e.target.result);
+            reader.onerror = () => reject(new Error('Failed to read file: ' + file.name));
+            reader.readAsText(file);
+        });
+    }
+
+    function readFileAsArrayBuffer(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload  = e => resolve(e.target.result);
+            reader.onerror = () => reject(new Error('Failed to read file: ' + file.name));
+            reader.readAsArrayBuffer(file);
+        });
+    }
+
+    async function processFiles() {
+        showStatus("Processing files...", false);
+
+        try {
+            // 1. Parse the HTML file
+            const htmlText = await readFileAsText(htmlInput.files[0]);
+            const parser   = new DOMParser();
+            const htmlDoc  = parser.parseFromString(htmlText, "text/html");
+
+            // 2. Parse the Excel file
+            const excelBuffer = await readFileAsArrayBuffer(xlsxInput.files[0]);
+            const workbook    = XLSX.read(excelBuffer, { type: 'array' });
+
+            const targetSheetName = workbook.SheetNames.find(n => n.toLowerCase() === 'checks');
+            if (!targetSheetName) throw new Error("Could not find a sheet named 'checks' in the Excel file.");
+
+            const worksheet = workbook.Sheets[targetSheetName];
+            const sheetData = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+            if (sheetData.length === 0) throw new Error("The 'checks' sheet appears to be empty.");
+
+            const headers        = sheetData[0];
+            const extractedValues = [];
+
+            // Header text remappings (Excel header → HTML heading to search for)
+            const headerMappings = {
+                "model elements":  "total model elements revit 2025",
+                "total views":     "views",
+                "linked rvt files":"linked revit files and their link method",
+                "views on sheets": "sheets",
+                "legends":         "symbol legends and general notes"
+            };
+
+            // Headers resolved by counting table rows beneath them
+            const tableRowCountHeaders = new Set(["loadable families"]);
+
+            // --- Pre-process Loadable Families size buckets ---
+            const buckets = { under0_5: 0, mid: 0, over1: 0 };
+
+            for (let el of htmlDoc.body.querySelectorAll('*')) {
+                const elText = el.textContent.trim().toLowerCase();
+                if (
+                    (el.children.length === 0 || /^H[1-6]$/.test(el.tagName)) &&
+                    elText === "loadable families" &&
+                    !el.closest('.structureHeading')
+                ) {
+                    const table = findNextTable(el);
+                    if (table) {
+                        const rows = table.querySelectorAll('tr');
+                        for (let i = 1; i < rows.length; i++) {
+                            const cells = rows[i].querySelectorAll('td');
+                            if (cells.length >= 2) {
+                                const raw   = cells[1].textContent.trim().replace(/,/g, '');
+                                const match = raw.match(/([\d.]+)\s*KB/i);
+                                if (match) {
+                                    const kb = parseFloat(match[1]);
+                                    if      (kb < 500)  buckets.under0_5++;
+                                    else if (kb <= 1000) buckets.mid++;
+                                    else                 buckets.over1++;
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+
+            // Bucket header lookup — normalised (collapsed spaces, lowercase)
+            const bucketHeaderMap = {
+                "< 0.5 mb":   buckets.under0_5.toString(),
+                "0.5 - 1 mb": buckets.mid.toString(),
+                "0.5 -1 mb":  buckets.mid.toString(),
+                "> 1 mb":     buckets.over1.toString()
+            };
+
+            // 3. Resolve each Excel header
+            headers.forEach(header => {
+                if (!header) { extractedValues.push(""); return; }
+
+                const excelHeaderLower = header.toString().trim().toLowerCase();
+                const normHeader       = excelHeaderLower.replace(/\s+/g, ' ');
+
+                // Bucket shortcut
+                if (bucketHeaderMap.hasOwnProperty(normHeader)) {
+                    extractedValues.push(bucketHeaderMap[normHeader]);
+                    return;
+                }
+
+                const targetHtmlHeader = headerMappings[excelHeaderLower] || excelHeaderLower;
+                let foundValue = "0";
+
+                for (let el of htmlDoc.body.querySelectorAll('*')) {
+                    if (el.children.length === 0 || /^H[1-6]$/.test(el.tagName)) {
+                        if (el.textContent.trim().toLowerCase() === targetHtmlHeader) {
+
+                            if (el.closest('.structureHeading')) continue;
+
+                            if (tableRowCountHeaders.has(excelHeaderLower)) {
+                                const table = findNextTable(el);
+                                if (table) {
+                                    foundValue = (table.querySelectorAll('tr').length - 1).toString();
+                                }
+                            } else {
+                                let targetEl = el.nextElementSibling;
+                                if (targetEl) targetEl = targetEl.nextElementSibling;
+                                if (targetEl) {
+                                    let rawText = targetEl.textContent.trim();
+                                    if (rawText.includes(":")) {
+                                        rawText = rawText.substring(rawText.indexOf(":") + 1).trim();
+                                    }
+                                    foundValue = rawText || "0";
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+                extractedValues.push(foundValue);
+            });
+
+            // 4. Build and download output Excel
+            const newWorksheet = XLSX.utils.aoa_to_sheet([headers, extractedValues]);
+            const newWorkbook  = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(newWorkbook, newWorksheet, "Extracted Data");
+            XLSX.writeFile(newWorkbook, "Extracted_Results.xlsx");
+
+            showStatus("✓ Done! Your file has been downloaded.");
+
+        } catch (error) {
+            console.error(error);
+            showStatus(error.message, true);
+        }
+    }
+
+    function findNextTable(startEl) {
+        let sibling = startEl.nextElementSibling;
+        while (sibling) {
+            if (sibling.tagName === 'TABLE') return sibling;
+            const nested = sibling.querySelector('table');
+            if (nested) return nested;
+            sibling = sibling.nextElementSibling;
+        }
+        const parent = startEl.parentElement;
+        if (parent) {
+            let ps = parent.nextElementSibling;
+            while (ps) {
+                if (ps.tagName === 'TABLE') return ps;
+                const nested = ps.querySelector('table');
+                if (nested) return nested;
+                ps = ps.nextElementSibling;
+            }
+        }
+        return null;
+    }
+</script>
+
+</body>
+</html>
