@@ -182,7 +182,7 @@
 
             // Excel header → HTML heading text remappings
             const headerMappings = {
-                "model elements":   "total model elements revit 2025",
+                "model elements":   /^total model elements revit \d{4}$/,
                 "total views":      "views",
                 "linked rvt files": "linked revit files and their link method",
                 "views on sheets":  "sheets",
@@ -250,7 +250,11 @@
 
                 for (const el of htmlDoc.body.querySelectorAll('*')) {
                     if (el.children.length === 0 || /^H[1-6]$/.test(el.tagName)) {
-                        if (el.textContent.trim().toLowerCase() === targetText) {
+                        const elText = el.textContent.trim().toLowerCase();
+                        const isMatch = targetText instanceof RegExp
+                            ? targetText.test(elText)
+                            : elText === targetText;
+                        if (isMatch) {
                             if (el.closest('.structureHeading')) continue;
 
                             if (tableRowCountHeaders.has(lower)) {
